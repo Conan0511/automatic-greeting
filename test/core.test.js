@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { isValidMessengerUrl, renderMessage, validateConfig } from '../src/config.js';
+import {
+  isValidMessengerUrl,
+  renderMessage,
+  stretchName,
+  validateConfig,
+} from '../src/config.js';
 import { formatDuration, randomInt } from '../src/scheduler.js';
 
 test('isValidMessengerUrl accepts standard and E2EE Messenger and Facebook URLs', () => {
@@ -23,11 +28,13 @@ test('isValidMessengerUrl rejects invalid or non-thread URLs', () => {
   assert.equal(isValidMessengerUrl('not-a-url'), false);
 });
 
-test('renderMessage interpolates {name} and {firstName}', () => {
-  const result = renderMessage('Merry Christmas, {firstName}! ({name}) 🎄', {
-    name: 'Alex Rivera',
+test('renderMessage interpolates {name}, {firstName}, and {hypeName}', () => {
+  const result = renderMessage('Merry Christmassss {hypeName}!! ({firstName} / {name}) 🎄', {
+    name: 'Rowy Sordillo',
   });
-  assert.equal(result, 'Merry Christmas, Alex! (Alex Rivera) 🎄');
+  assert.equal(result, 'Merry Christmassss Rowyyyyyyy!! (Rowy / Rowy Sordillo) 🎄');
+  assert.equal(renderMessage('Hey {hypeName:3}!', { name: 'Sam' }), 'Hey Sammmm!');
+  assert.equal(stretchName('ROWY', 3), 'ROWYYYY');
 });
 
 test('validateConfig normalizes valid config and skips disabled recipients', () => {

@@ -55,15 +55,43 @@ export function isValidMessengerUrl(urlString) {
 }
 
 /**
- * Replaces {name} and {firstName} placeholders in a message template.
+ * Stretches the last letter of a name for casual/hype greetings
+ * (e.g. "Rowy" -> "Rowyyyyyyy").
+ */
+export function stretchName(name, extraChars = 6) {
+  const trimmed = String(name ?? '').trim();
+  if (!trimmed || extraChars <= 0) {
+    return trimmed;
+  }
+
+  const chars = Array.from(trimmed);
+  const lastChar = chars[chars.length - 1];
+  if (!/\p{L}/u.test(lastChar)) {
+    return trimmed;
+  }
+
+  const isAllCaps = trimmed === trimmed.toUpperCase() && trimmed !== trimmed.toLowerCase();
+  const repeatChar = isAllCaps ? lastChar : lastChar.toLowerCase();
+  return trimmed + repeatChar.repeat(extraChars);
+}
+
+/**
+ * Replaces {name}, {firstName}, {hypeName}, {casualName}, and {hypeName:N}
+ * placeholders in a message template.
  */
 export function renderMessage(template, recipient) {
   const fullName = String(recipient.name ?? '').trim();
   const firstName = fullName.split(/\s+/)[0] || fullName;
+  const hypeName = stretchName(firstName, 6);
 
   return String(template ?? '')
     .replaceAll('{name}', fullName)
     .replaceAll('{firstName}', firstName)
+    .replaceAll('{hypeName}', hypeName)
+    .replaceAll('{casualName}', hypeName)
+    .replace(/\{(?:hypeName|casualName):(\d+)\}/g, (_, count) =>
+      stretchName(firstName, Math.min(20, Number(count)))
+    )
     .trim();
 }
 

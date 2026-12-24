@@ -6,7 +6,7 @@ Schedule personalized Facebook Messenger greetings (Christmas, New Year's, birth
 
 - **Exact-time scheduling** with a live countdown and early browser warmup (defaults to 60 seconds before send time).
 - **Persistent login session** stored locally in `.browser-profile/` (gitignored) so you only log in and enter your 2FA / Messenger E2EE PIN once.
-- **Personalized & multi-line messages** supporting `{name}`, `{firstName}`, emojis, and `\n` (`Shift+Enter`).
+- **Personalized & multi-line messages** supporting `{name}`, `{firstName}`, casual stretched `{hypeName}` (e.g. `Rowy` → `Rowyyyyyyy`, or `{hypeName:4}`), emojis, and `\n` (`Shift+Enter`).
 - **Standard & E2EE thread support** (`messenger.com/t/...`, `messenger.com/e2ee/t/...`, `facebook.com/messages/t/...`).
 - **Safe dry-run mode** (`npm run dry-run`) to verify your login and every recipient thread before midnight without sending anything.
 - **Human-like pacing & run logs**: randomized typing speed, configurable delays between recipients, JSON run reports, and failure screenshots saved to `logs/` (gitignored).
