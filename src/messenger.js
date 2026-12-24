@@ -147,11 +147,26 @@ async function clickE2eeContinueIfPresent(page) {
     .last();
 
   if (await continueBtn.isVisible().catch(() => false)) {
+    const beforeUrl = page.url();
     console.log(
       '  [info] Thread migrated to E2EE; clicking "Continue" to switch to active chat...'
     );
+    await sleep(1000);
     await continueBtn.click();
-    await sleep(1500);
+    // Wait up to 6s for the URL to switch to /e2ee/t/ or for the banner to disappear
+    const switchDeadline = Date.now() + 6000;
+    while (Date.now() < switchDeadline) {
+      await sleep(300);
+      if (page.url() !== beforeUrl && page.url().includes('/e2ee/t/')) {
+        await sleep(1500);
+        return true;
+      }
+      const stillVisible = await banner.first().isVisible().catch(() => false);
+      if (!stillVisible) {
+        await sleep(1000);
+        return true;
+      }
+    }
     return true;
   }
 
@@ -161,7 +176,7 @@ async function clickE2eeContinueIfPresent(page) {
 /**
  * Finds the active chat message composer while avoiding sidebar search boxes.
  */
-export async function findComposer(page, timeoutMs = 25000) {
+export async function findComposer(page, timeoutMs = 30000) {
   const deadline = Date.now() + timeoutMs;
   let continueAttempts = 0;
   let lastContinueAttemptAt = 0;
@@ -183,7 +198,20 @@ export async function findComposer(page, timeoutMs = 25000) {
       }
     }
 
-    if (continueAttempts < 3 && Date.now() - lastContinueAttemptAt >= 2500) {
+    const unavailable = await page
+      .locator('text=/this content isn\'t available right now/i')
+      .first()
+      .isVisible()
+      .catch(() => false);
+    if (unavailable) {
+      throw new Error('Messenger showed "This content isn\'t available right now" for this thread.');
+    }
+
+    if (
+      continueAttempts < 2 &&
+      !page.url().includes('/e2ee/t/') &&
+      Date.now() - lastContinueAttemptAt >= 7000
+    ) {
       const clicked = await clickE2eeContinueIfPresent(page);
       if (clicked) {
         continueAttempts += 1;
@@ -329,7 +357,26 @@ export async function sendGreetingToRecipient(
       await assertMessengerReady(page);
     }
 
-    const composer = await findComposer(page, 20000);
+    let composer;
+    try {
+      composer = await findComposer(page, 30000);
+    } catch (err) {
+      if (/content isn't available/i.test(err.message)) {
+        console.warn(
+          `  [warn] Messenger flashed "content isn't available" for "${recipient.name}"; reloading thread once...`
+        );
+        await sleep(2500, signal);
+        await page.goto(recipient.threadUrl, {
+          waitUntil: 'domcontentloaded',
+          timeout: 45000,
+        });
+        await sleep(2500, signal);
+        await assertMessengerReady(page);
+        composer = await findComposer(page, 30000);
+      } else {
+        throw err;
+      }
+    }
 
     if (dryRun) {
       return {
