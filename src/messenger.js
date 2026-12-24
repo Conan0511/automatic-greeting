@@ -5,6 +5,8 @@ import { LOGS_DIR, PROFILE_DIR } from './config.js';
 import { randomInt, sleep } from './scheduler.js';
 
 const COMPOSER_SELECTORS = [
+  'div[role="textbox"][contenteditable="true"][aria-placeholder="Message" i]',
+  'div[role="textbox"][contenteditable="true"][aria-label*="Write to" i]',
   'div[role="textbox"][contenteditable="true"][aria-label*="Message" i]',
   'div[role="textbox"][contenteditable="true"][aria-placeholder*="Aa" i]',
   'div[role="main"] div[role="textbox"][contenteditable="true"]',
@@ -14,6 +16,7 @@ const SEND_BUTTON_SELECTORS = [
   'div[role="button"][aria-label="Press enter to send"]',
   'div[role="button"][aria-label="Send"]',
   'button[aria-label="Send"]',
+  'svg[aria-label="Press enter to send"]',
 ];
 
 /**
@@ -45,10 +48,46 @@ export async function launchBrowserContext({
 }
 
 /**
+ * Handles Messenger's "Continue as <Name>" quick-login interstitial screen.
+ */
+async function clickContinueAsIfPresent(page) {
+  const continueAsBtn = page
+    .locator(
+      'button:has-text("Continue as"), a:has-text("Continue as"), div[role="button"]:has-text("Continue as")'
+    )
+    .first();
+
+  const visible = await continueAsBtn.isVisible().catch(() => false);
+  if (!visible) {
+    return false;
+  }
+
+  const label = (await continueAsBtn.innerText().catch(() => 'Continue as ...')).trim();
+  console.log(`  [info] Messenger quick-login prompt detected; clicking "${label}"...`);
+  await continueAsBtn.click();
+
+  // Wait for Messenger to redirect away from the login interstitial and hydrate
+  const deadline = Date.now() + 20000;
+  while (Date.now() < deadline) {
+    await sleep(500);
+    const currentUrl = page.url().toLowerCase();
+    const stillVisible = await continueAsBtn.isVisible().catch(() => false);
+    if (!stillVisible && !currentUrl.includes('/login')) {
+      await sleep(2000);
+      return true;
+    }
+  }
+
+  return true;
+}
+
+/**
  * Detects whether Messenger redirected to a login/checkpoint screen or is
  * blocking the chat behind an End-to-End Encryption PIN dialog.
  */
 export async function assertMessengerReady(page) {
+  const clickedContinueAs = await clickContinueAsIfPresent(page);
+
   const url = page.url().toLowerCase();
 
   if (
@@ -84,6 +123,8 @@ export async function assertMessengerReady(page) {
       'Messenger is asking for your End-to-End Encryption PIN. Run "npm run login", enter your PIN once, then retry.'
     );
   }
+
+  return { clickedContinueAs };
 }
 
 /**
@@ -203,6 +244,50 @@ async function waitForComposerToClear(composer, timeoutMs = 5000) {
   return false;
 }
 
+async function waitForMessageDelivered(page, message, timeoutMs = 10000) {
+  const firstLine = message
+    .replace(/\r\n/g, '\n')
+    .split('\n')
+    .map((line) => line.trim())
+    .find(Boolean);
+
+  if (!firstLine) {
+    await sleep(3000);
+    return true;
+  }
+
+  // Use a short prefix without trailing whitespace for robust matching in chat bubbles
+  const snippet = firstLine.slice(0, 32);
+  const deadline = Date.now() + timeoutMs;
+  let sawBubble = false;
+
+  while (Date.now() < deadline) {
+    const bubbleCount = await page
+      .locator('div[role="main"], div[role="grid"], div[data-scope="messages_table"]')
+      .getByText(snippet, { exact: false })
+      .count()
+      .catch(() => 0);
+
+    if (bubbleCount > 0) {
+      sawBubble = true;
+      const sendingVisible = await page
+        .locator('text=/^Sending$/i')
+        .first()
+        .isVisible()
+        .catch(() => false);
+      if (!sendingVisible) {
+        // Extra settle time so E2EE network packets flush before navigating or closing
+        await sleep(2500);
+        return true;
+      }
+    }
+
+    await sleep(300);
+  }
+
+  return sawBubble;
+}
+
 async function saveFailureScreenshot(page, recipientName) {
   fs.mkdirSync(LOGS_DIR, { recursive: true });
   const safeName = recipientName.replace(/[^a-z0-9-_]+/gi, '_').slice(0, 40) || 'recipient';
@@ -231,7 +316,15 @@ export async function sendGreetingToRecipient(
     });
 
     await sleep(1500, signal);
-    await assertMessengerReady(page);
+    const { clickedContinueAs } = await assertMessengerReady(page);
+    if (clickedContinueAs && !page.url().includes('/t/')) {
+      await page.goto(recipient.threadUrl, {
+        waitUntil: 'domcontentloaded',
+        timeout: 45000,
+      });
+      await sleep(1500, signal);
+      await assertMessengerReady(page);
+    }
 
     const composer = await findComposer(page, 20000);
 
@@ -259,6 +352,32 @@ export async function sendGreetingToRecipient(
     await typeMultilineMessage(page, composer, recipient.message, typingDelayMs, signal);
     await sleep(randomInt(250, 500), signal);
 
+    // Guard against false positives: verify text actually entered the composer before pressing Enter
+    let typedText = (await composer.innerText().catch(() => '')).trim();
+    if (!typedText) {
+      console.warn(
+        `  [warn] Composer was empty after typing for "${recipient.name}"; retrying with direct focus + insertText...`
+      );
+      await composer.focus();
+      await composer.click({ force: true });
+      await sleep(200, signal);
+      const lines = recipient.message.replace(/\r\n/g, '\n').split('\n');
+      for (let i = 0; i < lines.length; i += 1) {
+        await page.keyboard.insertText(lines[i]);
+        if (i < lines.length - 1) {
+          await page.keyboard.press('Shift+Enter');
+        }
+      }
+      await sleep(300, signal);
+      typedText = (await composer.innerText().catch(() => '')).trim();
+    }
+
+    if (!typedText) {
+      throw new Error(
+        'Message text did not appear in the Messenger composer; refusing to report success.'
+      );
+    }
+
     await page.keyboard.press('Enter');
     let cleared = await waitForComposerToClear(composer, 4000);
 
@@ -279,8 +398,13 @@ export async function sendGreetingToRecipient(
       );
     }
 
-    // Give Messenger a moment to flush the outgoing packet before navigating away
-    await sleep(1200, signal);
+    // Confirm the sent bubble appears in the thread and E2EE sync completes
+    const delivered = await waitForMessageDelivered(page, recipient.message, 12000);
+    if (!delivered) {
+      throw new Error(
+        'Composer cleared, but the sent message bubble could not be confirmed in the chat.'
+      );
+    }
 
     return {
       name: recipient.name,
