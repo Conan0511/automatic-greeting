@@ -161,9 +161,10 @@ async function clickE2eeContinueIfPresent(page) {
 /**
  * Finds the active chat message composer while avoiding sidebar search boxes.
  */
-export async function findComposer(page, timeoutMs = 20000) {
+export async function findComposer(page, timeoutMs = 25000) {
   const deadline = Date.now() + timeoutMs;
-  let clickedE2eeContinue = false;
+  let continueAttempts = 0;
+  let lastContinueAttemptAt = 0;
 
   while (Date.now() < deadline) {
     for (const selector of COMPOSER_SELECTORS) {
@@ -182,9 +183,11 @@ export async function findComposer(page, timeoutMs = 20000) {
       }
     }
 
-    if (!clickedE2eeContinue) {
-      clickedE2eeContinue = await clickE2eeContinueIfPresent(page);
-      if (clickedE2eeContinue) {
+    if (continueAttempts < 3 && Date.now() - lastContinueAttemptAt >= 2500) {
+      const clicked = await clickE2eeContinueIfPresent(page);
+      if (clicked) {
+        continueAttempts += 1;
+        lastContinueAttemptAt = Date.now();
         continue;
       }
     }
