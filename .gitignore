@@ -1,0 +1,7 @@
+node_modules/
+.browser-profile/
+greetings.json
+logs/
+.env
+*.log
+.DS_Store

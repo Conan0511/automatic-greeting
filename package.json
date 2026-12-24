@@ -1,0 +1,27 @@
+{
+  "name": "automatic-greeting",
+  "version": "1.0.0",
+  "description": "Schedule personalized Facebook Messenger greetings at an exact time using Playwright with a persistent browser session.",
+  "type": "module",
+  "main": "src/index.js",
+  "scripts": {
+    "setup": "npm install && npx playwright install chromium",
+    "login": "node src/login.js",
+    "start": "node src/index.js",
+    "dry-run": "node src/index.js --dry-run",
+    "send-now": "node src/index.js --now",
+    "test": "node --test"
+  },
+  "keywords": [
+    "messenger",
+    "facebook",
+    "playwright",
+    "automation",
+    "scheduler",
+    "greetings"
+  ],
+  "license": "MIT",
+  "dependencies": {
+    "playwright": "^1.52.0"
+  }
+}

@@ -1,0 +1,28 @@
+{
+  "sendAt": "2026-12-25T00:00:00+08:00",
+  "warmupSecondsBefore": 60,
+  "defaultMessage": "Merry Christmas, {firstName}! 🎄 Wishing you and your family a joyful holiday!",
+  "delayBetweenMessagesMs": {
+    "min": 3000,
+    "max": 7000
+  },
+  "typingDelayMs": {
+    "min": 25,
+    "max": 65
+  },
+  "headless": false,
+  "browserChannel": null,
+  "recipients": [
+    {
+      "name": "Alex Rivera",
+      "threadUrl": "https://www.messenger.com/t/100000000000001",
+      "message": "Merry Christmas, {firstName}! 🎄✨ Hope you have an amazing holiday with the fam!",
+      "enabled": true
+    },
+    {
+      "name": "Sam Cruz",
+      "threadUrl": "https://www.messenger.com/e2ee/t/100000000000002",
+      "enabled": true
+    }
+  ]
+}

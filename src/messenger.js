@@ -1,0 +1,265 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { chromium } from 'playwright';
+import { LOGS_DIR, PROFILE_DIR } from './config.js';
+import { randomInt, sleep } from './scheduler.js';
+
+const COMPOSER_SELECTORS = [
+  'div[role="textbox"][contenteditable="true"][aria-label*="Message" i]',
+  'div[role="textbox"][contenteditable="true"][aria-placeholder*="Aa" i]',
+  'div[role="main"] div[role="textbox"][contenteditable="true"]',
+];
+
+const SEND_BUTTON_SELECTORS = [
+  'div[role="button"][aria-label="Press enter to send"]',
+  'div[role="button"][aria-label="Send"]',
+  'button[aria-label="Send"]',
+];
+
+/**
+ * Launches Chromium with a persistent user data directory so Messenger login,
+ * 2FA trust, and E2EE PIN state survive across runs.
+ */
+export async function launchBrowserContext({
+  profileDir = PROFILE_DIR,
+  headless = false,
+  browserChannel = null,
+  executablePath = null,
+} = {}) {
+  fs.mkdirSync(profileDir, { recursive: true });
+
+  const launchOptions = {
+    headless,
+    viewport: { width: 1280, height: 860 },
+    args: ['--disable-blink-features=AutomationControlled'],
+  };
+
+  if (browserChannel) {
+    launchOptions.channel = browserChannel;
+  }
+  if (executablePath) {
+    launchOptions.executablePath = executablePath;
+  }
+
+  return chromium.launchPersistentContext(profileDir, launchOptions);
+}
+
+/**
+ * Detects whether Messenger redirected to a login/checkpoint screen or is
+ * blocking the chat behind an End-to-End Encryption PIN dialog.
+ */
+export async function assertMessengerReady(page) {
+  const url = page.url().toLowerCase();
+
+  if (
+    url.includes('/login') ||
+    url.includes('/checkpoint') ||
+    url.includes('two_step_verification')
+  ) {
+    throw new Error(
+      `Not logged in to Messenger (current URL: ${page.url()}). Run "npm run login" first.`
+    );
+  }
+
+  const loginInputVisible = await page
+    .locator('input[name="email"], input[name="pass"], button[name="login"]')
+    .first()
+    .isVisible()
+    .catch(() => false);
+
+  if (loginInputVisible) {
+    throw new Error(
+      'Messenger login form detected. Run "npm run login" and sign in before scheduling.'
+    );
+  }
+
+  const pinPromptVisible = await page
+    .locator('text=/enter your pin|restore your chat history|one-time code/i')
+    .first()
+    .isVisible()
+    .catch(() => false);
+
+  if (pinPromptVisible) {
+    throw new Error(
+      'Messenger is asking for your End-to-End Encryption PIN. Run "npm run login", enter your PIN once, then retry.'
+    );
+  }
+}
+
+/**
+ * Finds the active chat message composer while avoiding sidebar search boxes.
+ */
+export async function findComposer(page, timeoutMs = 20000) {
+  const deadline = Date.now() + timeoutMs;
+
+  while (Date.now() < deadline) {
+    for (const selector of COMPOSER_SELECTORS) {
+      const locator = page.locator(selector);
+      const count = await locator.count().catch(() => 0);
+
+      for (let i = 0; i < count; i += 1) {
+        const candidate = locator.nth(i);
+        const visible = await candidate.isVisible().catch(() => false);
+        if (!visible) continue;
+
+        const label = (await candidate.getAttribute('aria-label').catch(() => '')) || '';
+        if (/search/i.test(label)) continue;
+
+        return candidate;
+      }
+    }
+
+    await sleep(300);
+  }
+
+  throw new Error(
+    'Could not find the Messenger message input box. Confirm the thread URL is valid and your session is logged in.'
+  );
+}
+
+/**
+ * Types text with natural per-character delays while preserving emojis,
+ * non-ASCII Unicode, and multi-line Shift+Enter breaks.
+ */
+export async function typeMultilineMessage(page, composer, message, typingDelayMs, signal) {
+  await composer.click();
+  await sleep(150, signal);
+
+  const lines = message.replace(/\r\n/g, '\n').split('\n');
+
+  for (let lineIdx = 0; lineIdx < lines.length; lineIdx += 1) {
+    const chars = Array.from(lines[lineIdx]);
+
+    for (const char of chars) {
+      const codePoint = char.codePointAt(0) ?? 0;
+      if (codePoint >= 32 && codePoint <= 126) {
+        await page.keyboard.type(char);
+      } else {
+        // insertText handles emojis and non-ASCII characters reliably on Linux Chromium
+        await page.keyboard.insertText(char);
+      }
+
+      const delay = randomInt(typingDelayMs.min, typingDelayMs.max);
+      if (delay > 0) {
+        await sleep(delay, signal);
+      }
+    }
+
+    if (lineIdx < lines.length - 1) {
+      await page.keyboard.press('Shift+Enter');
+      await sleep(randomInt(80, 180), signal);
+    }
+  }
+}
+
+async function waitForComposerToClear(composer, timeoutMs = 5000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const text = await composer.innerText().catch(() => '');
+    if (!text.trim()) {
+      return true;
+    }
+    await sleep(200);
+  }
+  return false;
+}
+
+async function saveFailureScreenshot(page, recipientName) {
+  fs.mkdirSync(LOGS_DIR, { recursive: true });
+  const safeName = recipientName.replace(/[^a-z0-9-_]+/gi, '_').slice(0, 40) || 'recipient';
+  const filePath = path.join(LOGS_DIR, `error-${safeName}-${Date.now()}.png`);
+  try {
+    await page.screenshot({ path: filePath, fullPage: false });
+    return filePath;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Navigates to a recipient's thread and either validates readiness (dryRun)
+ * or types and sends the greeting message.
+ */
+export async function sendGreetingToRecipient(
+  page,
+  recipient,
+  { dryRun = false, typingDelayMs = { min: 25, max: 65 }, signal } = {}
+) {
+  try {
+    await page.goto(recipient.threadUrl, {
+      waitUntil: 'domcontentloaded',
+      timeout: 45000,
+    });
+
+    await sleep(1500, signal);
+    await assertMessengerReady(page);
+
+    const composer = await findComposer(page, 20000);
+
+    if (dryRun) {
+      return {
+        name: recipient.name,
+        threadUrl: recipient.threadUrl,
+        message: recipient.message,
+        status: 'dry-run-ok',
+        checkedAt: new Date().toISOString(),
+      };
+    }
+
+    const existingDraft = (await composer.innerText().catch(() => '')).trim();
+    if (existingDraft) {
+      console.warn(
+        `  [warn] Existing unsent text found in "${recipient.name}" chat; clearing draft before sending.`
+      );
+      await composer.click();
+      await page.keyboard.press('Control+A');
+      await page.keyboard.press('Backspace');
+      await sleep(150, signal);
+    }
+
+    await typeMultilineMessage(page, composer, recipient.message, typingDelayMs, signal);
+    await sleep(randomInt(250, 500), signal);
+
+    await page.keyboard.press('Enter');
+    let cleared = await waitForComposerToClear(composer, 4000);
+
+    if (!cleared) {
+      for (const sendSelector of SEND_BUTTON_SELECTORS) {
+        const sendBtn = page.locator(sendSelector).first();
+        if (await sendBtn.isVisible().catch(() => false)) {
+          await sendBtn.click();
+          cleared = await waitForComposerToClear(composer, 4000);
+          if (cleared) break;
+        }
+      }
+    }
+
+    if (!cleared) {
+      throw new Error(
+        'Message remained in composer after pressing Enter; Messenger may not have sent it.'
+      );
+    }
+
+    // Give Messenger a moment to flush the outgoing packet before navigating away
+    await sleep(1200, signal);
+
+    return {
+      name: recipient.name,
+      threadUrl: recipient.threadUrl,
+      message: recipient.message,
+      status: 'sent',
+      sentAt: new Date().toISOString(),
+    };
+  } catch (err) {
+    const screenshot = await saveFailureScreenshot(page, recipient.name);
+    return {
+      name: recipient.name,
+      threadUrl: recipient.threadUrl,
+      message: recipient.message,
+      status: 'failed',
+      error: err.message,
+      screenshot,
+      failedAt: new Date().toISOString(),
+    };
+  }
+}
