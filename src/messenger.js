@@ -87,10 +87,42 @@ export async function assertMessengerReady(page) {
 }
 
 /**
+ * If a legacy /t/... link opens a pre-E2EE read-only thread, Messenger shows
+ * a "Continue" button that switches to the active /e2ee/t/... conversation.
+ */
+async function clickE2eeContinueIfPresent(page) {
+  const banner = page.locator(
+    'text=/before this chat was secured with end-to-end encryption/i'
+  );
+  const bannerVisible = await banner.first().isVisible().catch(() => false);
+  if (!bannerVisible) {
+    return false;
+  }
+
+  const continueBtn = page
+    .locator(
+      'div[role="button"]:has-text("Continue"), button:has-text("Continue"), a[role="button"]:has-text("Continue")'
+    )
+    .last();
+
+  if (await continueBtn.isVisible().catch(() => false)) {
+    console.log(
+      '  [info] Thread migrated to E2EE; clicking "Continue" to switch to active chat...'
+    );
+    await continueBtn.click();
+    await sleep(1500);
+    return true;
+  }
+
+  return false;
+}
+
+/**
  * Finds the active chat message composer while avoiding sidebar search boxes.
  */
 export async function findComposer(page, timeoutMs = 20000) {
   const deadline = Date.now() + timeoutMs;
+  let clickedE2eeContinue = false;
 
   while (Date.now() < deadline) {
     for (const selector of COMPOSER_SELECTORS) {
@@ -106,6 +138,13 @@ export async function findComposer(page, timeoutMs = 20000) {
         if (/search/i.test(label)) continue;
 
         return candidate;
+      }
+    }
+
+    if (!clickedE2eeContinue) {
+      clickedE2eeContinue = await clickE2eeContinueIfPresent(page);
+      if (clickedE2eeContinue) {
+        continue;
       }
     }
 
