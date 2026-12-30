@@ -7,8 +7,8 @@ Schedule personalized Facebook Messenger greetings (Christmas, New Year's, birth
 - **Exact-time scheduling** with a live countdown and early browser warmup (defaults to 60 seconds before send time).
 - **Persistent login session** stored locally in `.browser-profile/` (gitignored) so you only log in and enter your 2FA / Messenger E2EE PIN once.
 - **Personalized & multi-line messages** supporting `{name}`, `{firstName}`, casual stretched `{hypeName}` (e.g. `Rowy` → `Rowyyyyyyy`, or `{hypeName:4}`), emojis, and `\n` (`Shift+Enter`).
-- **Standard & E2EE thread support** (`messenger.com/t/...`, `messenger.com/e2ee/t/...`, `facebook.com/messages/t/...`).
-- **Safe dry-run mode** (`npm run dry-run`) to verify your login and every recipient thread before midnight without sending anything.
+- **Standard & E2EE thread support** (`messenger.com/t/...`, `messenger.com/e2ee/t/...`, `facebook.com/messages/t/...`), plus `npm run resolve-urls` to upgrade `/t/...` links to direct `/e2ee/t/...` links before midnight.
+- **Safe dry-run & one-command retry**: verify every chat with `npm run dry-run`, and if any recipient fails during a live run, retry *only* the failed ones with `npm run retry-failed`.
 - **Human-like pacing & run logs**: randomized typing speed, configurable delays between recipients, JSON run reports, and failure screenshots saved to `logs/` (gitignored).
 
 ---
@@ -52,9 +52,15 @@ Open [messenger.com](https://www.messenger.com/) in your browser, click on the f
 - `https://www.messenger.com/t/100001234567890`
 - `https://www.messenger.com/e2ee/t/7890123456789012`
 
-### 4. Test before midnight (Dry Run)
+### 4. Upgrade links & test before midnight
 
-Verify your login and every recipient's chat composer without sending any messages:
+Optional (recommended): convert `/t/<username>` links in `greetings.json` to direct `/e2ee/t/<id>` links so Messenger skips the E2EE `"Continue"` button at midnight:
+
+```bash
+npm run resolve-urls
+```
+
+Then verify your login and every recipient's chat composer without sending any messages:
 
 ```bash
 npm run dry-run
@@ -81,10 +87,12 @@ Leave your terminal running and **keep your computer awake** until after the sch
 | --- | --- |
 | `npm run setup` | Install npm packages and Playwright's Chromium browser |
 | `npm run login` | Open Messenger to sign in and save your persistent session |
+| `npm run resolve-urls` | Upgrade `/t/...` links in `greetings.json` to direct `/e2ee/t/...` links |
 | `npm run dry-run` | Verify login and check every recipient thread without sending |
 | `npm start` | Wait until `sendAt`, warm up early, and send all greetings |
 | `npm run send-now` | Send all enabled greetings immediately (5-second cancel window) |
-| `npm test` | Run unit tests for config, URL validation, and scheduler utilities |
+| `npm run retry-failed` | Retry ONLY recipients that failed in the latest live run log |
+| `npm test` | Run unit tests for config, URL validation, retry, and scheduler utilities |
 
 ## Privacy & Safety Notes
 

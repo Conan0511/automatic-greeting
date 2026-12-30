@@ -332,6 +332,52 @@ async function saveFailureScreenshot(page, recipientName) {
 }
 
 /**
+ * Opens a recipient's thread URL, handles "Continue as ..." / E2EE "Continue"
+ * prompts, retries once if Messenger flashes "content isn't available", and
+ * returns the ready composer locator plus the final resolved URL.
+ */
+export async function openRecipientThread(page, recipient, { signal } = {}) {
+  await page.goto(recipient.threadUrl, {
+    waitUntil: 'domcontentloaded',
+    timeout: 45000,
+  });
+
+  await sleep(1500, signal);
+  const { clickedContinueAs } = await assertMessengerReady(page);
+  if (clickedContinueAs && !page.url().includes('/t/')) {
+    await page.goto(recipient.threadUrl, {
+      waitUntil: 'domcontentloaded',
+      timeout: 45000,
+    });
+    await sleep(1500, signal);
+    await assertMessengerReady(page);
+  }
+
+  let composer;
+  try {
+    composer = await findComposer(page, 30000);
+  } catch (err) {
+    if (/content isn't available/i.test(err.message)) {
+      console.warn(
+        `  [warn] Messenger flashed "content isn't available" for "${recipient.name}"; reloading thread once...`
+      );
+      await sleep(2500, signal);
+      await page.goto(recipient.threadUrl, {
+        waitUntil: 'domcontentloaded',
+        timeout: 45000,
+      });
+      await sleep(2500, signal);
+      await assertMessengerReady(page);
+      composer = await findComposer(page, 30000);
+    } else {
+      throw err;
+    }
+  }
+
+  return { composer, resolvedUrl: page.url() };
+}
+
+/**
  * Navigates to a recipient's thread and either validates readiness (dryRun)
  * or types and sends the greeting message.
  */
@@ -341,42 +387,7 @@ export async function sendGreetingToRecipient(
   { dryRun = false, typingDelayMs = { min: 25, max: 65 }, signal } = {}
 ) {
   try {
-    await page.goto(recipient.threadUrl, {
-      waitUntil: 'domcontentloaded',
-      timeout: 45000,
-    });
-
-    await sleep(1500, signal);
-    const { clickedContinueAs } = await assertMessengerReady(page);
-    if (clickedContinueAs && !page.url().includes('/t/')) {
-      await page.goto(recipient.threadUrl, {
-        waitUntil: 'domcontentloaded',
-        timeout: 45000,
-      });
-      await sleep(1500, signal);
-      await assertMessengerReady(page);
-    }
-
-    let composer;
-    try {
-      composer = await findComposer(page, 30000);
-    } catch (err) {
-      if (/content isn't available/i.test(err.message)) {
-        console.warn(
-          `  [warn] Messenger flashed "content isn't available" for "${recipient.name}"; reloading thread once...`
-        );
-        await sleep(2500, signal);
-        await page.goto(recipient.threadUrl, {
-          waitUntil: 'domcontentloaded',
-          timeout: 45000,
-        });
-        await sleep(2500, signal);
-        await assertMessengerReady(page);
-        composer = await findComposer(page, 30000);
-      } else {
-        throw err;
-      }
-    }
+    const { composer } = await openRecipientThread(page, recipient, { signal });
 
     if (dryRun) {
       return {

@@ -7,9 +7,11 @@
   "scripts": {
     "setup": "npm install && npx playwright install chromium",
     "login": "node src/login.js",
+    "resolve-urls": "node src/resolve-urls.js",
     "start": "node src/index.js",
     "dry-run": "node src/index.js --dry-run",
     "send-now": "node src/index.js --now",
+    "retry-failed": "node src/index.js --retry-failed",
     "test": "node --test"
   },
   "keywords": [
