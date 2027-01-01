@@ -199,12 +199,12 @@ export async function findComposer(page, timeoutMs = 30000) {
     }
 
     const unavailable = await page
-      .locator('text=/this content isn\'t available right now/i')
+      .locator('text=/this content isn\'t available right now|no chats selected/i')
       .first()
       .isVisible()
       .catch(() => false);
     if (unavailable) {
-      throw new Error('Messenger showed "This content isn\'t available right now" for this thread.');
+      throw new Error('Messenger showed "This content isn\'t available right now" or "No chats selected" for this thread.');
     }
 
     if (
